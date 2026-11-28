@@ -1,0 +1,14 @@
+.env
+.venv/
+.venv-audio-check/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/
+*.db*
+.DS_Store
+
+**/.env
+**/.env.*
+!**/.env.example
+.vercel/

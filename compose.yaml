@@ -1,0 +1,29 @@
+# Docker Compose V2.4 - start with: docker compose up --build -d --wait
+# Local-only service; no accounts or authentication are implemented.
+services:
+  speakly:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: speakly-groq:2.4
+    # Includes PyAV + bundled codec libraries. Rebuild after updating requirements.
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    environment:
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      # API keys are read directly from this file; never copied into the image.
+      - ./.env:/app/.env:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read()"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped

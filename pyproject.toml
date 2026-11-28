@@ -1,0 +1,16 @@
+[project]
+name = "ielts-speaking-practice"
+version = "3.0.0"
+description = "Stateless speaking practice with Groq transcription and feedback"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn>=0.30,<1",
+  "python-multipart>=0.0.18,<1",
+  "python-dotenv>=1.0,<2",
+  "httpx>=0.27,<1",
+  "av>=14,<17",
+]
+
+[tool.vercel]
+entrypoint = "app.public:app"
