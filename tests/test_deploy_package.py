@@ -44,6 +44,7 @@ with patch.object(pathlib.Path,'mkdir',side_effect=no_write),patch.object(sqlite
         assert client.get('/api/health').json()['storage']=='none'
         assert client.get('/').status_code==200
         assert client.get('/static/app.js').status_code==200
+        assert client.get('/static/history.js').status_code==200
         assert client.get('/api/attempts').status_code==404
         assert client.get('/api/config').json()['history_storage'] is False
 print("Clean Vercel entrypoint passed with SQLite and directory writes blocked")

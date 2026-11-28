@@ -1,6 +1,6 @@
 # Deploy IELTS Speaking Practice lên Vercel
 
-Bản này không dùng database, không đăng nhập và không lưu lịch sử. Câu hỏi đọc từ JSON đi kèm; người dùng ghi âm, xem transcript rồi nhận feedback từ Groq. Kết quả chỉ ở trong tab đang mở. Tải lại hoặc đóng tab sẽ mất kết quả hiện tại.
+Bản này không dùng database máy chủ và không đăng nhập. Câu hỏi đọc từ JSON đi kèm; người dùng ghi âm, xem transcript rồi nhận feedback từ Groq. **Practice history** và **My progress** lưu trong IndexedDB của trình duyệt, không cần dịch vụ bên ngoài Vercel. Tải lại trang vẫn có transcript/feedback; audio không được lưu.
 
 ## Deploy bằng dashboard
 
@@ -31,15 +31,17 @@ python -m pip install -r requirements.txt
 python run.py
 ```
 
-Mở http://127.0.0.1:6969. Không tạo DB hoặc ghi kết quả. Phần DB cũ và dữ liệu trên máy không bị xóa; chúng không có trong ZIP deploy và không được bản public import.
+Mở http://127.0.0.1:6969. Máy chủ không tạo DB hoặc ghi kết quả; trình duyệt lưu lịch sử cục bộ. Phần DB cũ và dữ liệu trên máy không bị xóa; chúng không có trong ZIP deploy và không được bản public import.
 
 ## Kiểm tra sau deploy
 
 - `/api/health` trả `storage: "none"`.
-- `/api/config` có `history_storage: false`, `ai_enabled: true` sau khi đặt key.
+- `/api/config` có `history_storage: false` (máy chủ không lưu), `ai_enabled: true` sau khi đặt key.
 - Ghi âm ngắn, bấm **Show what I said**, xem transcript, rồi bấm **Analyze my answer**.
 - Có đủ ba tiêu chí ngôn ngữ, **Answer development** và **What you said**.
-- `/api/attempts` và `/api/stats` trả 404.
+- **Practice history** giữ transcript và feedback qua lần tải lại; **My progress** tính từ lịch sử trong trình duyệt. Mở lại bài không gọi Groq thêm.
+- `/api/attempts` và `/api/stats` vẫn trả 404: không có lịch sử máy chủ.
+- Luôn dùng domain Production cố định: dữ liệu theo origin, không chia sẻ giữa link deployment/domain khác, trình duyệt hoặc thiết bị khác. Xóa dữ liệu website hoặc dùng chế độ riêng tư có thể mất lịch sử.
 - Nếu 401: thay key Groq trên Vercel và redeploy; không gửi key trong chat.
 
 Tài liệu nền tảng: [FastAPI trên Vercel](https://vercel.com/docs/frameworks/backend/fastapi), [biến môi trường](https://vercel.com/docs/environment-variables), [giới hạn Functions](https://vercel.com/docs/functions/limitations).

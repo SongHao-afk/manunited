@@ -1,4 +1,4 @@
-"""Real Chromium UI checks with mock coaching and a temporary SQLite database."""
+"""Real Chromium UI checks with mock coaching and browser history."""
 import json
 import socket
 import tempfile
@@ -64,13 +64,13 @@ def main():
                 assert 'Pronunciation' not in page.locator('#resultPanel').inner_text()
                 assert 'I have' in page.locator('#correctionsList').inner_text()
                 page.screenshot(path=str(artifacts/'ielts-feedback-desktop.png'),full_page=True)
-                # Refresh deliberately clears the current result; no history is fetched.
+                # Refresh deliberately clears the current result; history remains in browser storage.
                 page.reload()
                 page.wait_for_function('state.question !== null && state.config !== null')
                 assert page.evaluate('state.lastAttempt === null')
                 assert page.locator('#resultPanel').is_hidden()
-                assert page.locator('[data-page="history"]').count()==0
-                assert page.locator('[data-page="insights"]').count()==0
+                assert page.locator('[data-page="history"]').count()==1
+                assert page.locator('[data-page="insights"]').count()==1
                 page.evaluate("showQuestion(state.questions.find(q=>q.id==='q3-p1-01-01'))")
                 page.evaluate('discardAnswer(); openReview(true)')
                 page.locator('#transcriptInput').fill('I watch movies every night because I enjoy exciting stories and interesting characters. My favourite films are comedies about friendship.')

@@ -9,8 +9,10 @@ const state = {
   answerSeconds: 0, timer: null, expiryTimer: null, deadline: 0, audioMetrics: null,
   requestNumber: 0, busy: false, lastAttempt: null, micTester: null, audioQuality: null,
   answerQuestion: null, answerSessionId: '', attemptRequestId: '', activeTopic: '',
-  transcriptionSource: 'manual',
+  transcriptionSource: 'manual', historyRecords: [], historyRequest: 0, savedHistoryId: null, savedHistoryRevision: null,
 };
+
+const historyStore = globalThis.PracticeHistory?.createStore() || null;
 
 const labels = {fluency_coherence: 'Fluency & coherence', lexical_resource: 'Lexical resource',
   grammar: 'Grammar range & accuracy'};
@@ -71,10 +73,20 @@ function newSessionId() {
     String(Date.now()) + '-' + Math.floor(Math.random() * 100000);
 }
 
-function setPage() {
-  state.page = 'practice';
-  $('practicePage').hidden = false;
-  $('breadcrumbCurrent').textContent = 'Speaking practice';
+function setPage(page = 'practice') {
+  if (!['practice','history','insights'].includes(page)) return;
+  if (page !== 'practice' && (state.busy || state.micTester ||
+      ['starting','recording','preparing','processing','review'].includes(state.phase)))
+    return showToast('Finish or discard your current response before opening history or progress.', true);
+  state.page = page;
+  for (const name of ['practice','history','insights']) $(name+'Page').hidden = name !== page;
+  for (const button of document.querySelectorAll('.nav-item')) {
+    const active=button.dataset.page===page;
+    button.classList.toggle('active',active);
+    if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
+  }
+  $('breadcrumbCurrent').textContent = {practice:'Speaking practice',history:'Practice history',insights:'My progress'}[page];
+  if (page !== 'practice') void refreshBrowserHistory();
   window.scrollTo?.({top:0,behavior:'smooth'});
 }
 
@@ -167,8 +179,16 @@ function countdown(seconds, status, onExpire, startedAt = performance.now()) {
   }
 }
 
+function clearPlayer(player) {
+  player.pause?.();
+  player.removeAttribute('src');
+  player.load?.();
+  player.hidden=true;
+}
+
 function resetRecording() {
   stopTimer();
+  clearPlayer($('playback'));clearPlayer($('resultPlayback'));
   if (state.audioUrl) {URL.revokeObjectURL(state.audioUrl); state.audioUrl = null;}
   state.audioBlob = null;
   state.audioQuality = null;
@@ -179,8 +199,6 @@ function resetRecording() {
   state.attemptRequestId = '';
   $('audioWarning').hidden = true;
   state.answerSeconds = 0;
-  $('playback').hidden = true;
-  $('playback').removeAttribute('src');
   $('transcriptInput').value = '';
   state.transcriptionSource = 'manual';
   $('transcriptInput').readOnly = false;
@@ -189,6 +207,9 @@ function resetRecording() {
   $('reviewPanel').hidden = true;
   $('resultPanel').hidden = true;
   state.lastAttempt = null;
+  state.savedHistoryId = null;
+  state.savedHistoryRevision = null;
+  $('localSaveStatus').hidden = true;
   analysisStatus('');
   $('notesCard').hidden = true;
   $('prepNotes').value = '';
@@ -757,14 +778,16 @@ function discardAnswer() {
   state.answerSessionId = '';
   state.attemptRequestId = '';
   state.lastAttempt = null;
+  state.savedHistoryId = null;
+  state.savedHistoryRevision = null;
+  $('localSaveStatus').hidden = true;
   analysisStatus('');
   $('audioWarning').hidden = true;
   state.answerSeconds = 0;
   state.phase = 'ready';
   $('prepareButton').hidden = Number(state.question?.part) !== 2;
   $('prepareButton').disabled = false;
-  $('playback').hidden = true;
-  $('playback').removeAttribute('src');
+  clearPlayer($('playback'));clearPlayer($('resultPlayback'));
   $('transcriptInput').value = '';
   state.transcriptionSource = 'manual';
   $('transcriptInput').readOnly = false;
@@ -815,9 +838,14 @@ async function submitAttempt() {
         question_id:question.id, transcript,
         duration_seconds:state.answerSeconds,
         audio_metrics:state.audioMetrics || null,
-        transcription_source:state.audioBlob ? state.transcriptionSource : 'manual',
+        transcription_source:state.transcriptionSource || 'manual',
       }),
     });
+    if (state.savedHistoryId) {
+      attempt.id = state.savedHistoryId;
+      attempt.created_at = state.lastAttempt?.created_at || attempt.created_at;
+    }
+    state.savedHistoryId = attempt.id;
     state.lastAttempt = attempt;
     $('transcriptInput').value = attempt.transcript;
     renderAttempt(attempt);
@@ -828,10 +856,11 @@ async function submitAttempt() {
     $('recorderState').textContent = scored ? 'FINISHED' : attempt.evaluation ? 'RETRY' : 'AI ERROR';
     $('recorderTitle').textContent = scored ? 'Nice work!' :
       attempt.evaluation ? 'Answer the exact question again.' : 'Your transcript is ready.';
-    $('recorderDescription').textContent = 'Your answer and feedback stay in this tab only.';
+    $('recorderDescription').textContent = 'Review your feedback below. Your recording stays in this tab only.';
     analysisStatus(attempt.ai_error ?
       'Your words are still here. Feedback failed: ' + attempt.ai_error : 'Completed!');
     $('resultPanel').scrollIntoView({behavior:'smooth',block:'start'});
+    await saveBrowserAttempt(attempt);
   } catch (err) {
     state.phase = 'review';
     const message = err.message + ' Your recording and transcript are still in this tab. Retry feedback.';
@@ -863,8 +892,7 @@ function renderAttempt(attempt) {
     playback.src = state.audioUrl;
     playback.hidden = false;
   } else {
-    playback.hidden = true;
-    playback.removeAttribute('src');
+    clearPlayer(playback);
   }
   const ev = attempt.evaluation;
   const verdict = ev?.assessment_status || 'legacy_unverified';
@@ -985,6 +1013,165 @@ function renderAttempt(attempt) {
     `${attempt.ai_error || 'AI feedback unavailable.'} These metrics are not an IELTS score.`;
 }
 
+function storageStatus(message) {
+  for (const id of ['historyStorageStatus','progressStorageStatus']) {
+    $(id).textContent=message;$(id).hidden=!message;
+  }
+}
+
+async function refreshBrowserHistory() {
+  const token=++state.historyRequest;
+  try {
+    if (!historyStore) throw new Error('Browser history is unavailable in this browser.');
+    const records=await historyStore.list();
+    if (token!==state.historyRequest) return;
+    state.historyRecords=records;
+    if (state.savedHistoryRevision && state.lastAttempt) {
+      const saved=records.find(row=>row.id===state.lastAttempt.id);
+      if (saved?.revision!==state.savedHistoryRevision) {
+        $('localSaveStatus').className='local-save-status storage-warning';
+        $('localSaveStatus').textContent='This saved answer was removed or changed. The feedback in this tab is not saved; reopen the latest answer or start a new attempt.';
+        $('localSaveStatus').hidden=false;
+      }
+    }
+    storageStatus('');renderHistory(records);renderProgress(records);
+  } catch (error) {
+    if (token!==state.historyRequest) return;
+    storageStatus(error.message);
+    $('historyCount').textContent='History could not be loaded.';
+    $('clearHistory').disabled=true;
+  }
+}
+
+async function saveBrowserAttempt(attempt) {
+  try {
+    if (!historyStore) throw new Error('Browser storage is unavailable.');
+    const record=await historyStore.save(attempt,state.savedHistoryRevision);
+    state.savedHistoryRevision=record.revision;
+    attempt.revision=record.revision;
+    $('localSaveStatus').className='local-save-status';
+    $('localSaveStatus').textContent='Saved to Practice history on this browser. The recording is not saved.';
+    $('localSaveStatus').hidden=false;
+    await refreshBrowserHistory();
+  } catch (error) {
+    $('localSaveStatus').className='local-save-status storage-warning';
+    $('localSaveStatus').textContent='Feedback is ready but not saved to history. '+error.message;
+    $('localSaveStatus').hidden=false;
+  }
+}
+
+function renderHistory(records) {
+  $('historyList').replaceChildren();
+  $('historyEmpty').hidden=records.length>0;
+  $('historyCount').textContent=records.length+' answer'+(records.length===1?'':'s')+' saved on this browser';
+  $('clearHistory').disabled=!records.length;
+  const statuses={scored:'Accepted',off_topic:'Off topic',partially_relevant:'Partly relevant',
+    unclear:'Unverified',insufficient_evidence:'Too short'};
+  for (const attempt of records) {
+    const card=node('article','history-item');
+    const text=node('div','history-copy');
+    const tags=node('div','history-tags');
+    const status=attempt.evaluation?.assessment_status;
+    tags.append(node('span','history-part','Part '+attempt.part),node('time','',shortDate(attempt.created_at)),
+      node('span','history-verdict '+(status==='scored'?'scored':status==='off_topic'?'rejected':'warning'),
+        statuses[status] || 'Feedback unavailable'));
+    text.append(tags,node('h3','',attempt.prompt),node('p','history-preview',attempt.transcript));
+    const controls=node('div','history-item-actions');
+    const open=node('button','history-open','View feedback');open.type='button';
+    open.addEventListener('click',()=>openHistoryAttempt(attempt));
+    const remove=node('button','history-delete','Delete');remove.type='button';
+    remove.setAttribute('aria-label','Delete answer: '+attempt.prompt);
+    remove.addEventListener('click',()=>{void deleteHistoryAttempt(attempt.id);});
+    controls.append(open,remove);card.append(text,controls);$('historyList').append(card);
+  }
+}
+
+function openHistoryAttempt(attempt) {
+  if (state.busy || state.micTester || ['starting','recording','preparing','processing','review'].includes(state.phase))
+    return showToast('Finish or discard your current response before opening another answer.',true);
+  const question=attempt.metrics?.question_snapshot || {id:attempt.question_id,part:attempt.part,
+    topic:attempt.topic || 'Practice',prompt:attempt.prompt,cues:[]};
+  state.mode=String(question.part);state.sequence=[];state.questionIndex=0;
+  state.questions=[question];state.chosenIds=new Set();state.sessionId=newSessionId();
+  $('topicSelect').disabled=false;fillTopics([question.topic]);
+  for (const button of document.querySelectorAll('.mode-card')) {
+    const selected=button.dataset.mode===state.mode;
+    button.classList.toggle('selected',selected);button.setAttribute('aria-pressed',String(selected));
+  }
+  const token=++state.requestNumber;
+  // Review is immediate from local storage. Fetch the question pool independently
+  // so Next question remains in the restored Part and viewing works without it.
+  void api('/questions?part='+question.part,{timeoutMs:10000}).then(data=>{
+    if (token!==state.requestNumber) return;
+    state.questions=data.questions;fillTopics(data.topics);
+  }).catch(()=>{});
+  // resetRecording revokes any current blob URL before the saved transcript is shown.
+  showQuestion(question);
+  state.answerQuestion={...question};
+  state.lastAttempt=attempt;state.savedHistoryId=attempt.id;state.savedHistoryRevision=attempt.revision || null;
+  state.answerSeconds=attempt.duration_seconds || 0;
+  state.audioMetrics=attempt.metrics?.audio || null;
+  state.transcriptionSource=attempt.transcription_source || 'manual';
+  $('transcriptInput').value=attempt.transcript;
+  renderAttempt(attempt);state.phase='done';
+  $('resultPanel').hidden=false;
+  $('evaluateButton').textContent='Review feedback again';
+  $('recorderState').textContent='SAVED ANSWER';
+  $('recorderTitle').textContent='Your past answer.';
+  $('recorderDescription').textContent='Transcript and feedback restored from this browser. Recording unavailable.';
+  $('localSaveStatus').textContent='Saved on this browser. Recordings are not saved.';
+  $('localSaveStatus').hidden=false;
+  setPage('practice');
+  $('resultPanel').scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+async function deleteHistoryAttempt(id) {
+  if (!window.confirm('Delete this answer and feedback from this browser?')) return;
+  try {await historyStore.remove(id);await refreshBrowserHistory();}
+  catch(error) {showToast(error.message,true);}
+}
+
+async function clearBrowserHistory() {
+  if (!window.confirm('Delete all practice history and progress saved on this browser? This cannot be undone.')) return;
+  try {await historyStore.clear();await refreshBrowserHistory();showToast('Browser history cleared.');}
+  catch(error) {showToast(error.message,true);}
+}
+
+function progressBar(parent,label,value,total) {
+  const row=node('div','part-row');const head=node('div','part-row-head');
+  head.append(node('strong','',label),node('span','',value ?? '\u2014'));
+  const track=node('div','part-progress');const fill=node('div','');
+  fill.style.width=(total && value!=null?Math.min(100,value/total*100):0)+'%';
+  track.append(fill);row.append(head,track);parent.append(row);
+}
+
+function renderProgress(records) {
+  if (!globalThis.PracticeHistory) return;
+  const summary=PracticeHistory.summarize(records);
+  for (const [id,value] of Object.entries({progressTotal:summary.total,progressScored:summary.scored,
+    progressOffTopic:summary.offTopic,progressAverage:summary.average ?? '\u2014',
+    progressBest:summary.best ?? '\u2014',progressMinutes:summary.minutes})) $(id).textContent=value;
+  $('progressActivity').replaceChildren();
+  const maximum=Math.max(1,...summary.activity.map(day=>day.count));
+  for (const day of summary.activity) {
+    const group=node('div','bar-group');group.setAttribute('aria-label',day.label+': '+day.count+' answers');
+    const bar=node('div','bar');bar.style.height=(day.count/maximum*130)+'px';
+    group.append(node('span','bar-value',day.count),bar,node('small','',day.label));
+    $('progressActivity').append(group);
+  }
+  $('progressParts').replaceChildren();
+  for (const part of [1,2,3]) progressBar($('progressParts'),'Part '+part,summary.byPart[part],summary.total);
+  $('progressCriteria').replaceChildren();
+  for (const [key,title] of Object.entries(labels)) progressBar($('progressCriteria'),title,summary.criteria[key],9);
+  $('progressTrend').replaceChildren();$('progressTrendEmpty').hidden=summary.trend.length>0;
+  for (const attempt of summary.trend) {
+    const row=node('div','trend-line');const track=node('div','trend-fill');const fill=node('span','');
+    fill.style.width=(attempt.band/9*100)+'%';track.append(fill);
+    row.append(node('time','',shortDate(attempt.created_at)),track,node('strong','',attempt.band));
+    $('progressTrend').append(row);
+  }
+}
+
 async function retryFeedback() {
   if (!state.busy && state.lastAttempt) await submitAttempt();
 }
@@ -1040,10 +1227,17 @@ async function initialize() {
   $('retryFeedback').addEventListener('click',()=>{void retryFeedback();});
   $('nextQuestion').addEventListener('click',()=>{void nextQuestion();});
   $('reviewAgain').addEventListener('click',()=>{
+    if(state.busy)return;
+    state.phase='review';
     $('reviewPanel').hidden=false;
     $('reviewPanel').scrollIntoView({behavior:'smooth',block:'start'});
   });
+  $('transcriptInput').addEventListener('input',()=>{
+    if (state.lastAttempt && state.phase==='done') state.phase='review';
+  });
   $('speakQuestion').addEventListener('click',speakQuestion);
+  $('clearHistory').addEventListener('click',()=>{void clearBrowserHistory();});
+  window.addEventListener?.('focus',()=>{if(state.page!=='practice' || state.savedHistoryRevision)void refreshBrowserHistory();});
   drawIdleWave();
   try {
     state.config=await api('/config');
@@ -1055,7 +1249,8 @@ async function initialize() {
       $('transcriptHint').textContent='Enter your transcript manually to get practice metrics.';
     }
   } catch (err) {showToast(err.message,true);}
-  await changeMode('1');
+  if (state.requestNumber===0) await changeMode('1');
+  void refreshBrowserHistory();
 }
 
 document.addEventListener('DOMContentLoaded',()=>{void initialize();});

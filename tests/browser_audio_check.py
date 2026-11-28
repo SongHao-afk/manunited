@@ -125,6 +125,22 @@ def main():
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
                 page.screenshot(path=str(artifacts/'transcript-feedback-mobile.png'),full_page=True)
                 page.set_viewport_size({'width':1280,'height':900})
+                # Reviewing stored feedback stops both existing audio players and
+                # retains the source of the original transcription on a text-only retry.
+                page.evaluate('''async()=>{
+                  for(const id of ['playback','resultPlayback']){
+                    const player=document.getElementById(id);player.loop=true;await player.play();
+                  }
+                }''')
+                assert page.evaluate("!document.getElementById('resultPlayback').paused")
+                page.locator('[data-page="history"]').click();page.wait_for_selector('.history-item')
+                page.locator('.history-open').first.click()
+                assert page.evaluate("['playback','resultPlayback'].every(id=>document.getElementById(id).paused)")
+                assert page.evaluate('state.transcriptionSource')=='groq_whisper'
+                page.locator('#reviewAgain').click();page.locator('#evaluateButton').click()
+                page.wait_for_function("state.phase==='done' && !state.busy")
+                assert page.evaluate('state.lastAttempt.transcription_source')=='groq_whisper'
+                assert calls.count('audio/transcriptions')==1
                 # Force the actual PCM recording path as well as the standalone
                 # resampling check above; restore the native recorder afterward.
                 page.evaluate("""async () => {

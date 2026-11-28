@@ -98,3 +98,10 @@
 
 .summary-stat strong{font-size:clamp(28px,3vw,42px)}
 .summary-bottom{flex-wrap:wrap;gap:12px}
+
+/* History and progress live only in the browser. */
+.browser-storage-note,.local-save-status{font-size:12px;line-height:1.8;color:#637086;background:#f3f4f7;border:1px solid #e0e3e9;padding:14px 18px;border-radius:4px;margin:16px 0 24px;overflow-wrap:anywhere}
+.storage-warning{font-size:12px;line-height:1.8;color:#8c421d;background:#fff6e9;border:1px solid #edcfac;padding:14px 18px;border-radius:4px;overflow-wrap:anywhere}
+.history-copy{min-width:0}.history-copy h3{overflow-wrap:anywhere;line-height:1.6}.history-preview{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.8}
+.history-item-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.history-item .history-delete{color:#707987}.history-header{gap:18px}.insight-stat{min-width:0}.insight-stat>strong{font-size:40px}.insight-stat>span{line-height:1.8}.activity-bars{gap:10px}.trend-line time{overflow-wrap:anywhere}.history-list{margin-bottom:35px}
+@media(max-width:600px){.history-item{padding:17px}.history-item-actions{justify-content:flex-start}.insights-stats{gap:10px}.insight-stat{padding:14px}.insight-stat>strong{font-size:30px}.chart-card,.trend-card{padding:18px}.chart-title{flex-wrap:wrap}.browser-storage-note{font-size:11px;padding:12px}.trend-line time{min-width:85px;max-width:100px}.side-nav .nav-item{min-width:0}}

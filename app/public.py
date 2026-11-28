@@ -68,7 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     by_id = {row['id']: row for row in rows}
     audio_limit = min(MAX_AUDIO_BYTES, settings.max_audio_bytes)
     application = FastAPI(title='IELTS Speaking Practice', version='3.0.0',
-        description='Record, review your transcript and get Groq feedback. No account or saved history.')
+        description='Record, review your transcript and get Groq feedback. No account or server-side history; practice history stays in your browser.')
 
     @application.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
@@ -109,7 +109,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             'audio_storage': False, 'history_storage': False, 'max_audio_bytes': audio_limit,
             'strict_relevance_gate': True, 'question_count': len(rows),
             'question_bank': {key: value for key, value in bank.items() if key != 'questions'},
-            'disclaimer': 'Results are shown in this tab. This app does not save recordings or answers.',
+            'disclaimer': 'The server does not save recordings or answers. Practice history is stored in your browser.',
         }
 
     @application.get('/api/questions')
